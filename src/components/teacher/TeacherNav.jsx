@@ -11,12 +11,20 @@ import {
   ShieldCheck,
   LogOut,
   Crown,
-  Trophy
+  Trophy,
+  Lock,
+  Unlock
 } from 'lucide-react';
 
 export default function TeacherNav() {
   const navigate = useNavigate();
-  const { currentTeacher, teacherLogout } = useApp();
+  const {
+    currentTeacher,
+    teacherLogout,
+    isStudentReadOnly,
+    isTogglingReadOnly,
+    toggleStudentReadOnlyAction,
+  } = useApp();
 
   const links = [
     { to: '/teacher', label: '대시보드', icon: LayoutDashboard, end: true },
@@ -64,6 +72,31 @@ export default function TeacherNav() {
 
         {/* 우측 교사 정보 & 제어 버튼 */}
         <div className="flex items-center space-x-2 shrink-0">
+          <button
+            type="button"
+            disabled={isTogglingReadOnly}
+            onClick={() => toggleStudentReadOnlyAction()}
+            className={`px-2.5 py-1.5 text-xs font-extrabold rounded-xl shrink-0 flex items-center space-x-1 border transition shadow-xs disabled:opacity-60 ${
+              isStudentReadOnly
+                ? 'bg-rose-50 text-rose-700 border-rose-300 hover:bg-rose-100'
+                : 'bg-emerald-50 text-emerald-700 border-emerald-200 hover:bg-emerald-100'
+            }`}
+            title={
+              isStudentReadOnly
+                ? '현재 학생 질문·일지 작성이 차단된 조회 전용 상태입니다. 클릭하면 작성을 다시 허용합니다.'
+                : '현재 학생 질문·일지 작성이 허용되어 있습니다. 클릭하면 즉시 조회 전용 모드로 잠급니다.'
+            }
+          >
+            {isStudentReadOnly ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
+            <span>
+              {isTogglingReadOnly
+                ? '저장 중...'
+                : isStudentReadOnly
+                ? '학생 조회전용 ON'
+                : '학생 작성허용'}
+            </span>
+          </button>
+
           {currentTeacher && (
             <div className="hidden sm:flex items-center space-x-1.5 bg-amber-50 border border-amber-200/80 px-2.5 py-1 rounded-xl text-xs font-bold text-amber-900">
               {isSuperuser ? (

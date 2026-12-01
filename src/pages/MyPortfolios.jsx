@@ -7,8 +7,20 @@ import { BookOpen, Calendar, ArrowRight, FileText, PlusCircle, Compass, Lock } f
 
 export default function MyPortfolios() {
   const navigate = useNavigate();
-  const { currentUser, currentTeacher, studentName, questions, portfolios, refreshPortfolios, setIsLoginModalOpen } = useApp();
+  const {
+    currentUser,
+    currentTeacher,
+    studentName,
+    questions,
+    portfolios,
+    refreshPortfolios,
+    setIsLoginModalOpen,
+    isStudentReadOnly,
+    studentReadOnlyMessage,
+    showToast,
+  } = useApp();
   const [localPortfolios, setLocalPortfolios] = useState(portfolios);
+  const isWriteBlocked = isStudentReadOnly && !currentTeacher;
 
   useEffect(() => {
     refreshPortfolios();
@@ -75,6 +87,16 @@ export default function MyPortfolios() {
           {studentName ? `${studentName} 학생이` : '내가'} 기록하고 있는 모든 탐구 포트폴리오입니다.
         </p>
       </div>
+
+      {isWriteBlocked && (
+        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex items-start space-x-2.5 text-xs text-amber-900">
+          <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-extrabold">현재 조회 전용 모드가 적용 중입니다</p>
+            <p className="text-amber-800 leading-relaxed">{studentReadOnlyMessage}</p>
+          </div>
+        </div>
+      )}
 
       {localPortfolios.length === 0 ? (
         <div className="text-center py-12 bg-white rounded-3xl border border-dashed border-slate-200 p-6 space-y-3">
@@ -160,16 +182,27 @@ export default function MyPortfolios() {
 
                 {/* 액션 버튼 */}
                 <div className="pt-2 border-t border-slate-100 flex items-center justify-end space-x-2">
-                  <button
-                    onClick={() =>
-                      navigate(
-                        `/portfolio/new?questionId=${item.question_id}&id=${item.id}`
-                      )
-                    }
-                    className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition"
-                  >
-                    이어서 작성
-                  </button>
+                  {isWriteBlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => showToast(studentReadOnlyMessage, 'info')}
+                      className="px-3.5 py-1.5 rounded-xl border border-slate-200 bg-slate-100 text-slate-400 text-xs font-bold flex items-center space-x-1 cursor-not-allowed"
+                    >
+                      <Lock className="w-3 h-3" />
+                      <span>작성 잠금</span>
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() =>
+                        navigate(
+                          `/portfolio/new?questionId=${item.question_id}&id=${item.id}`
+                        )
+                      }
+                      className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-slate-700 hover:bg-slate-50 text-xs font-bold transition"
+                    >
+                      이어서 작성
+                    </button>
+                  )}
                   <button
                     onClick={() =>
                       navigate(`/report/${item.id}?questionId=${item.question_id}`)

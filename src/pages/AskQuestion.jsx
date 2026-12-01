@@ -13,7 +13,8 @@ import {
   Send,
   AlertCircle,
   Tag,
-  ShieldCheck
+  ShieldCheck,
+  Lock
 } from 'lucide-react';
 
 export default function AskQuestion() {
@@ -24,8 +25,12 @@ export default function AskQuestion() {
     setIsLoginModalOpen,
     showToast,
     refreshQuestions,
-    SCIENCE_CATEGORIES
+    SCIENCE_CATEGORIES,
+    isStudentReadOnly,
+    studentReadOnlyMessage,
   } = useApp();
+
+  const isWriteBlocked = isStudentReadOnly && !currentTeacher;
 
   const [uiType, setUiType] = useState('A'); // 'A' | 'B'
   const [selectedCategory, setSelectedCategory] = useState(SCIENCE_CATEGORIES[0]?.label || '일상/융합 💡');
@@ -41,13 +46,14 @@ export default function AskQuestion() {
   const [linkUrl, setLinkUrl] = useState('');
   const [imagePreview, setImagePreview] = useState('');
 
-  // 미로그인 시 로그인 유도 (교사 접속 시에는 유도하지 않음)
+  // 미로그인 시 로그인 유도 (교사 접속 및 조회 전용 잠금 시에는 유도하지 않음)
   useEffect(() => {
+    if (isWriteBlocked) return;
     if (!currentUser && !currentTeacher) {
       showToast('질문을 작성하려면 먼저 학생 로그인이 필요합니다.', 'info');
       setIsLoginModalOpen(true);
     }
-  }, [currentUser, currentTeacher]);
+  }, [currentUser, currentTeacher, isWriteBlocked]);
 
   // 이미지 업로드 핸들러
   const handleImageChange = (e) => {
@@ -82,6 +88,11 @@ export default function AskQuestion() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+
+    if (isWriteBlocked) {
+      showToast(studentReadOnlyMessage, 'error');
+      return;
+    }
 
     if (!currentUser) {
       showToast('로그인이 필요합니다.', 'error');
@@ -131,6 +142,43 @@ export default function AskQuestion() {
       setIsSubmitting(false);
     }
   };
+
+  if (isWriteBlocked) {
+    return (
+      <div className="py-16 text-center space-y-4 bg-white rounded-3xl p-6 border border-rose-200 shadow-sm animate-fadeIn">
+        <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
+          <Lock className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="inline-block text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
+            조회 전용 모드 (작성 잠금)
+          </span>
+          <h3 className="text-base font-black text-slate-800">
+            신규 질문 등록이 일시 중단되었습니다
+          </h3>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+            {studentReadOnlyMessage}
+          </p>
+        </div>
+        <div className="flex items-center justify-center gap-2 pt-2">
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-sm"
+          >
+            탐구 홈으로 돌아가기
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/my-portfolios')}
+            className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+          >
+            내 탐구일지 조회
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 pb-8 animate-fadeIn">

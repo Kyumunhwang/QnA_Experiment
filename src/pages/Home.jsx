@@ -40,7 +40,11 @@ export default function Home() {
     showToast,
     appConfig,
     THEME_OPTIONS,
+    isStudentReadOnly,
+    studentReadOnlyMessage,
   } = useApp();
+
+  const isWriteBlocked = isStudentReadOnly && !currentTeacher;
 
   const [tab, setTab] = useState('approved'); // 'approved' | 'my' | 'all'
   const [isQnAArchiveOpen, setIsQnAArchiveOpen] = useState(false);
@@ -131,6 +135,15 @@ export default function Home() {
              (p.student_name && matchesStudentName(p.student_name, question.student_name))
     );
 
+    if (isWriteBlocked) {
+      if (studentPf) {
+        navigate(`/report/${studentPf.id}?questionId=${question.id}`);
+      } else {
+        showToast(studentReadOnlyMessage, 'info');
+      }
+      return;
+    }
+
     const targetUrl = studentPf
       ? `/portfolio/new?questionId=${question.id}&id=${studentPf.id}`
       : `/portfolio/new?questionId=${question.id}`;
@@ -140,6 +153,32 @@ export default function Home() {
 
   return (
     <div className="space-y-4 pb-8 animate-fadeIn">
+      {/* 방학 / 조회 전용 모드 안내 배너 */}
+      {isWriteBlocked && (
+        <div className="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 flex items-start space-x-2.5 text-xs text-amber-900 shadow-xs">
+          <Lock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+          <div className="space-y-0.5">
+            <p className="font-extrabold">현재 방학(조회 전용) 모드가 적용 중입니다</p>
+            <p className="text-amber-800 leading-relaxed">{studentReadOnlyMessage}</p>
+          </div>
+        </div>
+      )}
+      {isStudentReadOnly && currentTeacher && (
+        <div className="bg-rose-50 border border-rose-200 rounded-2xl p-3 flex items-center justify-between gap-2 text-xs text-rose-900">
+          <div className="flex items-center space-x-2">
+            <Lock className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>
+              <b>[학생 조회 전용 ON]</b> 현재 학생 계정에서는 신규 질문·탐구 일지 작성이 차단되어 있습니다.
+            </span>
+          </div>
+          <Link
+            to="/teacher/customize"
+            className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg font-bold shrink-0"
+          >
+            설정 관리
+          </Link>
+        </div>
+      )}
       {/* 학생 로그인 시 이번 주 나의 탐구 점수 배너 (정자체 큰 점수 & 경고/격려/도전/축포 상태등) */}
       {currentUser && (
         <WeeklyScoreBanner
@@ -189,20 +228,31 @@ export default function Home() {
           </p>
 
           <div className="pt-2 flex items-center flex-wrap gap-2">
-            <button
-              onClick={() => {
-                if (!currentUser) {
-                  showToast('질문을 남기려면 먼저 학생 로그인을 해주세요.', 'info');
-                  setIsLoginModalOpen(true);
-                  return;
-                }
-                navigate('/ask');
-              }}
-              className="inline-flex items-center space-x-1.5 bg-white text-slate-900 font-extrabold text-xs px-4 py-2.5 rounded-2xl shadow-md hover:bg-slate-50 transition active:scale-95"
-            >
-              <Plus className="w-3.5 h-3.5 text-eureka-600" />
-              <span>호기심 질문 남기기</span>
-            </button>
+            {isWriteBlocked ? (
+              <button
+                type="button"
+                onClick={() => showToast(studentReadOnlyMessage, 'info')}
+                className="inline-flex items-center space-x-1.5 bg-white/25 text-white border border-white/40 font-bold text-xs px-4 py-2.5 rounded-2xl backdrop-blur-xs cursor-not-allowed"
+              >
+                <Lock className="w-3.5 h-3.5" />
+                <span>질문 작성 중단 (조회 전용)</span>
+              </button>
+            ) : (
+              <button
+                onClick={() => {
+                  if (!currentUser) {
+                    showToast('질문을 남기려면 먼저 학생 로그인을 해주세요.', 'info');
+                    setIsLoginModalOpen(true);
+                    return;
+                  }
+                  navigate('/ask');
+                }}
+                className="inline-flex items-center space-x-1.5 bg-white text-slate-900 font-extrabold text-xs px-4 py-2.5 rounded-2xl shadow-md hover:bg-slate-50 transition active:scale-95"
+              >
+                <Plus className="w-3.5 h-3.5 text-eureka-600" />
+                <span>호기심 질문 남기기</span>
+              </button>
+            )}
 
             {!currentUser && !currentTeacher && (
               <>
@@ -366,15 +416,17 @@ export default function Home() {
                 ? '새로운 호기심 질문을 등록하면 선생님이 검토 후 승인하여 여기에 표시됩니다.'
                 : '새로운 호기심 질문을 던져보세요!'}
             </p>
-            <button
-              onClick={() => {
-                if (!currentUser) setIsLoginModalOpen(true);
-                else navigate('/ask');
-              }}
-              className="mt-3 text-xs font-bold text-eureka-600 hover:underline inline-block"
-            >
-              + 질문 등록하러 가기
-            </button>
+            {!isWriteBlocked && (
+              <button
+                onClick={() => {
+                  if (!currentUser) setIsLoginModalOpen(true);
+                  else navigate('/ask');
+                }}
+                className="mt-3 text-xs font-bold text-eureka-600 hover:underline inline-block"
+              >
+                + 질문 등록하러 가기
+              </button>
+            )}
           </div>
         ) : (
           displayQuestions.map((q) => {
@@ -564,6 +616,27 @@ export default function Home() {
                             (p) => String(p.question_id).trim() === String(q.id).trim() || (p.student_name && matchesStudentName(p.student_name, q.student_name))
                           );
                           const isHeld = studentPf?.step1_status === 'held';
+
+                          if (isWriteBlocked) {
+                            return studentPf ? (
+                              <button
+                                onClick={() => navigate(`/report/${studentPf.id}?questionId=${q.id}`)}
+                                className="inline-flex items-center space-x-1 text-xs font-bold px-3.5 py-1.5 rounded-xl bg-slate-900 text-white hover:bg-slate-800 transition shadow-sm"
+                              >
+                                <BookOpen className="w-3.5 h-3.5" />
+                                <span>탐구 보고서 조회</span>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => showToast(studentReadOnlyMessage, 'info')}
+                                className="inline-flex items-center space-x-1 text-xs font-bold px-3 py-1.5 rounded-xl bg-slate-100 text-slate-400 border border-slate-200 cursor-not-allowed"
+                              >
+                                <Lock className="w-3.5 h-3.5" />
+                                <span>작성 잠금</span>
+                              </button>
+                            );
+                          }
 
                           return (
                             <button

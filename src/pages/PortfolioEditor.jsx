@@ -43,7 +43,11 @@ export default function PortfolioEditor() {
     showToast,
     refreshPortfolios,
     approvePortfolioStepAction,
+    isStudentReadOnly,
+    studentReadOnlyMessage,
   } = useApp();
+
+  const isWriteBlocked = isStudentReadOnly && !currentTeacher;
 
   const targetQuestion = questions.find((q) => String(q.id) === String(questionId));
 
@@ -85,6 +89,7 @@ export default function PortfolioEditor() {
 
   // 미로그인 시 로그인 유도 및 타 학생 과제 접근 차단
   useEffect(() => {
+    if (isWriteBlocked) return;
     if (!currentUser && !currentTeacher) {
       showToast('탐구 일지를 작성하려면 먼저 로그인이 필요합니다.', 'info');
       setIsLoginModalOpen(true);
@@ -191,6 +196,54 @@ export default function PortfolioEditor() {
     loadExisting();
   }, [questionId, portfolioIdParam, currentUser]);
 
+  // 0. 조회 전용 모드(학생 작성/수정 차단) 접근 차단 (교사는 통과)
+  if (isWriteBlocked) {
+    return (
+      <div className="py-16 text-center space-y-4 bg-white rounded-3xl p-6 border border-rose-200 shadow-sm animate-fadeIn">
+        <div className="w-14 h-14 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center mx-auto border border-rose-200">
+          <Lock className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="inline-block text-[10px] font-extrabold px-2.5 py-0.5 rounded-full bg-rose-100 text-rose-700">
+            조회 전용 모드 (작성 잠금)
+          </span>
+          <h3 className="text-base font-black text-slate-800">
+            탐구 일지 작성 및 수정이 일시 중단되었습니다
+          </h3>
+          <p className="text-xs text-slate-500 max-w-sm mx-auto leading-relaxed">
+            {studentReadOnlyMessage}
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+          {portfolioId && (
+            <button
+              type="button"
+              onClick={() => navigate(`/report/${portfolioId}?questionId=${questionId || ''}`)}
+              className="px-4 py-2.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition shadow-sm flex items-center space-x-1"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>결과 보고서 조회</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => navigate('/my-portfolios')}
+            className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold transition shadow-sm"
+          >
+            내 탐구 일지 보관함
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/')}
+            className="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition"
+          >
+            탐구 홈으로
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // 1. 미로그인 상태 접근 차단
   if (!currentUser && !currentTeacher) {
     return (
@@ -279,6 +332,11 @@ export default function PortfolioEditor() {
   };
 
   const handleSave = async (silent = false, extraUpdates = {}) => {
+    if (isWriteBlocked) {
+      if (!silent) showToast(studentReadOnlyMessage, 'error');
+      return null;
+    }
+
     if (!currentUser && !currentTeacher) {
       if (!silent) showToast('로그인이 필요합니다.', 'error');
       setIsLoginModalOpen(true);
@@ -308,6 +366,7 @@ export default function PortfolioEditor() {
         step3_feedback: step3Feedback,
         step4_status: step4Status,
         step4_feedback: step4Feedback,
+        is_teacher_action: Boolean(currentTeacher),
         ...extraUpdates,
       };
 

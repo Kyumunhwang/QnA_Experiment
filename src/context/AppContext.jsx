@@ -28,6 +28,9 @@ import {
   SCIENCE_CATEGORIES,
   THEME_OPTIONS,
   getLocal,
+  isStudentReadOnlyConfig,
+  DEFAULT_STUDENT_READ_ONLY_MESSAGE,
+  STORAGE_KEY_CONFIG,
   STORAGE_KEY_STUDENTS,
   STORAGE_KEY_QUESTIONS,
   STORAGE_KEY_PORTFOLIOS,
@@ -67,11 +70,18 @@ export function AppProvider({ children }) {
 
   const [studentRoster, setStudentRoster] = useState(() => getLocal(STORAGE_KEY_STUDENTS, []));
   const [classList, setClassList] = useState(DEFAULT_CLASSES);
-  const [appConfig, setAppConfig] = useState({
+  const [appConfig, setAppConfig] = useState(() => ({
     banner_title: '일상의 사소한 호기심이 위대한 과학 발견이 됩니다!',
     banner_desc: '호기심 질문을 등록하면 선생님이 검토 후 탐구 과제로 승인합니다. 실패는 더 정확한 답을 찾아가는 최고의 디딤돌입니다!',
     theme_color: 'emerald',
-  });
+    student_read_only: false,
+    student_read_only_message: DEFAULT_STUDENT_READ_ONLY_MESSAGE,
+    ...getLocal(STORAGE_KEY_CONFIG, {}),
+  }));
+
+  const isStudentReadOnly = isStudentReadOnlyConfig(appConfig);
+  const studentReadOnlyMessage = appConfig.student_read_only_message || DEFAULT_STUDENT_READ_ONLY_MESSAGE;
+  const [isTogglingReadOnly, setIsTogglingReadOnly] = useState(false);
 
   const [isTeacherMode, setIsTeacherMode] = useState(() => {
     return localStorage.getItem('science_eureka_teacher_mode') === 'true';
@@ -113,10 +123,38 @@ export function AppProvider({ children }) {
     }
   };
 
-  const updateConfigAction = async (newConfig) => {
+  const updateConfigAction = async (newConfig, customToastMessage) => {
     const saved = await saveAppConfig(newConfig);
     setAppConfig(saved);
-    showToast('설정이 성공적으로 저장되었습니다!', 'success');
+    showToast(customToastMessage || '설정이 성공적으로 저장되었습니다!', 'success');
+    return saved;
+  };
+
+  const toggleStudentReadOnlyAction = async (nextBlocked) => {
+    if (isTogglingReadOnly) return appConfig;
+    const targetState = typeof nextBlocked === 'boolean' ? nextBlocked : !isStudentReadOnly;
+    setIsTogglingReadOnly(true);
+    // UI 즉시 잠금/해제 반영 후 서버 저장 완료
+    setAppConfig((prev) => ({
+      ...prev,
+      student_read_only: targetState,
+    }));
+    try {
+      const saved = await saveAppConfig({
+        ...appConfig,
+        student_read_only: targetState,
+      });
+      setAppConfig(saved);
+      showToast(
+        targetState
+          ? '학생 조회 전용 모드(작성 잠금)가 활성화되었습니다.'
+          : '학생 작성 모드가 다시 허용되었습니다.',
+        targetState ? 'info' : 'success'
+      );
+      return saved;
+    } finally {
+      setIsTogglingReadOnly(false);
+    }
   };
 
   const refreshManualScores = async () => {
@@ -488,6 +526,26 @@ export function AppProvider({ children }) {
     refreshManualScores();
   }, []);
 
+  // 교사 모드에서 조회 전용 모드를 켜고 끌 때 학생 브라우저가 새로고침 없이 즉시 반영하도록 자동 동기화
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        refreshConfig();
+      }
+    };
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    const intervalId = setInterval(() => {
+      refreshConfig();
+    }, 30000);
+
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      clearInterval(intervalId);
+    };
+  }, []);
+
   useEffect(() => {
     refreshPortfolios();
   }, [currentUser, isTeacherMode, currentTeacher]);
@@ -510,6 +568,10 @@ export function AppProvider({ children }) {
         deleteTeacherAction,
         appConfig,
         updateConfigAction,
+        isStudentReadOnly,
+        studentReadOnlyMessage,
+        isTogglingReadOnly,
+        toggleStudentReadOnlyAction,
         isLoginModalOpen,
         setIsLoginModalOpen,
         isChangePwModalOpen,

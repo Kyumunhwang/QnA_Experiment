@@ -31,12 +31,23 @@ export const THEME_OPTIONS = [
   { id: 'slate', name: '모던 차콜', bgGradient: 'from-slate-800 via-zinc-800 to-neutral-900', primaryHex: '#334155' },
 ];
 
+export const DEFAULT_STUDENT_READ_ONLY_MESSAGE =
+  '방학 기간 중 신규 질문 등록 및 탐구 일지 작성·수정이 일시 중단되었습니다. 기존 기록 조회는 정상적으로 이용할 수 있습니다.';
+
 const INITIAL_MOCK_CONFIG = {
   banner_title: '일상의 사소한 호기심이 위대한 과학 발견이 됩니다!',
   banner_desc: '호기심 질문을 등록하면 선생님이 검토 후 탐구 과제로 승인합니다. 실패는 더 정확한 답을 찾아가는 최고의 디딤돌입니다!',
   theme_color: 'emerald',
   score_display_weeks: 2, // 점수 공개 및 교사 입력 허용 기간 (최장 2주)
+  student_read_only: false,
+  student_read_only_message: DEFAULT_STUDENT_READ_ONLY_MESSAGE,
 };
+
+export function isStudentReadOnlyConfig(config) {
+  if (!config) return false;
+  const raw = config.student_read_only;
+  return raw === true || String(raw).trim().toLowerCase() === 'true';
+}
 
 // 초기 교사 명렬표 (보안: 클라이언트 코드에서 비밀번호 완전 제거)
 const INITIAL_MOCK_TEACHERS = [
@@ -624,6 +635,11 @@ export async function getQuestions(forceNetwork = false) {
 
 /** 질문 등록 (Optimistic Update: 로컬 즉시 반영 0.05초, GAS 백그라운드 비동기 동기화) */
 export async function addQuestion(questionData) {
+  const currentConfig = getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG);
+  if (!questionData?.is_teacher_action && isStudentReadOnlyConfig(currentConfig)) {
+    throw new Error(currentConfig.student_read_only_message || DEFAULT_STUDENT_READ_ONLY_MESSAGE);
+  }
+
   const newQuestion = {
     id: 'Q-' + Date.now(),
     grade_class: questionData.grade_class || '',
@@ -782,6 +798,11 @@ export async function getPortfolios(studentName, questionId, forceNetwork = fals
 
 /** 포트폴리오 저장 */
 export async function savePortfolio(portfolioData) {
+  const currentConfig = getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG);
+  if (!portfolioData?.is_teacher_action && isStudentReadOnlyConfig(currentConfig)) {
+    throw new Error(currentConfig.student_read_only_message || DEFAULT_STUDENT_READ_ONLY_MESSAGE);
+  }
+
   const list = getLocal(STORAGE_KEY_PORTFOLIOS, []).map(normalizePortfolioRecord);
   const now = new Date().toISOString().replace('T', ' ').substring(0, 19);
 
@@ -931,7 +952,7 @@ export async function savePortfolioStepApproval(portfolioId, stepNum, status, fe
       await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'savePortfolio', ...target }),
+        body: JSON.stringify({ action: 'savePortfolio', ...target, is_teacher_action: true }),
       });
     } catch (err) {
       console.warn('savePortfolioStepApproval GAS error:', err);
@@ -970,35 +991,129 @@ export async function reviewPortfolio(portfolioId, isReviewed, teacherComment, r
   return target;
 }
 
-/** 홈 설정 조회 및 저장 */
+/** 홈 설정 조회 및 저장 (구버전 GAS 호환 + 저장 직후 레이스 컨디션 방지) */
+let configSaveSeq = 0;
+let lastConfigSavedAt = 0;
+let isConfigSaving = false;
+
+function normalizeLocalConfig(rawConfig) {
+  const merged = {
+    ...INITIAL_MOCK_CONFIG,
+    ...(rawConfig || {}),
+  };
+  const rawTheme = String(merged.theme_color || 'emerald');
+  const hasThemeMarker = /__ro$/.test(rawTheme);
+  merged.theme_color = rawTheme.replace(/__ro$/, '') || 'emerald';
+  const hasExplicit =
+    rawConfig &&
+    Object.prototype.hasOwnProperty.call(rawConfig, 'student_read_only') &&
+    rawConfig.student_read_only !== '' &&
+    rawConfig.student_read_only !== undefined;
+  merged.student_read_only = hasExplicit
+    ? isStudentReadOnlyConfig(rawConfig)
+    : hasThemeMarker;
+  if (!merged.student_read_only_message) {
+    merged.student_read_only_message = DEFAULT_STUDENT_READ_ONLY_MESSAGE;
+  }
+  return merged;
+}
+
 export async function getAppConfig() {
+  const prevLocal = normalizeLocalConfig(getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG));
+
+  // 저장 직후(5초 이내) 또는 저장 진행 중에는 이전 GAS 캐시 응답으로 덮어쓰지 않음
+  if (isConfigSaving || Date.now() - lastConfigSavedAt < 5000) {
+    return prevLocal;
+  }
+
   const apiUrl = getGasApiUrl();
+  const seqBeforeFetch = configSaveSeq;
   if (apiUrl) {
     try {
       const res = await fetch(`${apiUrl}?action=getConfig`);
       const json = await res.json();
+      // 네트워크 요청 중 새 저장이 발생했다면 오래된 응답 무시
+      if (seqBeforeFetch !== configSaveSeq || isConfigSaving) {
+        return normalizeLocalConfig(getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG));
+      }
       if (json.success && json.data) {
-        setLocal(STORAGE_KEY_CONFIG, { ...INITIAL_MOCK_CONFIG, ...json.data });
-        return { ...INITIAL_MOCK_CONFIG, ...json.data };
+        const remote = json.data;
+        const rawTheme = String(remote.theme_color || prevLocal.theme_color || 'emerald');
+        const hasThemeMarker = /__ro$/.test(rawTheme);
+        const cleanTheme = rawTheme.replace(/__ro$/, '') || 'emerald';
+        const hasExplicitReadOnly =
+          Object.prototype.hasOwnProperty.call(remote, 'student_read_only') &&
+          remote.student_read_only !== '' &&
+          remote.student_read_only !== undefined;
+
+        let resolvedReadOnly = prevLocal.student_read_only;
+        if (hasExplicitReadOnly) {
+          resolvedReadOnly = isStudentReadOnlyConfig(remote);
+        } else if (remote.theme_color !== undefined && remote.theme_color !== '') {
+          // 구버전 GAS(theme_color만 저장) 환경에서도 theme_color 마커(__ro)로 상태 동기화
+          resolvedReadOnly = hasThemeMarker;
+        }
+
+        const merged = {
+          ...INITIAL_MOCK_CONFIG,
+          ...prevLocal,
+          ...remote,
+          theme_color: cleanTheme,
+          student_read_only: resolvedReadOnly,
+        };
+        if (!merged.student_read_only_message) {
+          merged.student_read_only_message = DEFAULT_STUDENT_READ_ONLY_MESSAGE;
+        }
+        setLocal(STORAGE_KEY_CONFIG, merged);
+        return merged;
       }
     } catch (err) {}
   }
-  return getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG);
+  return prevLocal;
 }
 
 export async function saveAppConfig(newConfig) {
-  setLocal(STORAGE_KEY_CONFIG, newConfig);
+  configSaveSeq += 1;
+  lastConfigSavedAt = Date.now();
+  isConfigSaving = true;
+
+  const prev = normalizeLocalConfig(getLocal(STORAGE_KEY_CONFIG, INITIAL_MOCK_CONFIG));
+  const merged = normalizeLocalConfig({
+    ...prev,
+    ...newConfig,
+    student_read_only:
+      newConfig.student_read_only !== undefined
+        ? isStudentReadOnlyConfig(newConfig)
+        : prev.student_read_only,
+  });
+  setLocal(STORAGE_KEY_CONFIG, merged);
+
   const apiUrl = getGasApiUrl();
   if (apiUrl) {
     try {
+      const wireTheme = merged.student_read_only
+        ? `${merged.theme_color}__ro`
+        : merged.theme_color;
       await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action: 'saveConfig', ...newConfig }),
+        body: JSON.stringify({
+          action: 'saveConfig',
+          ...merged,
+          theme_color: wireTheme,
+          student_read_only: merged.student_read_only ? 'true' : 'false',
+        }),
       });
-    } catch (err) {}
+    } catch (err) {
+      console.warn('saveAppConfig GAS sync error:', err);
+    } finally {
+      lastConfigSavedAt = Date.now();
+      isConfigSaving = false;
+    }
+  } else {
+    isConfigSaving = false;
   }
-  return newConfig;
+  return merged;
 }
 
 /** 질문 승인 토글 (기존 호환) */

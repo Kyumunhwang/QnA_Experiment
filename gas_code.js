@@ -454,6 +454,12 @@ function doPost(e) {
 
     // 11. 질문 등록
     if (action === 'addQuestion') {
+      if (!body.is_teacher_action && isStudentReadOnlyEnabled(ss)) {
+        return createResponse({
+          success: false,
+          error: '현재 조회 전용(방학) 모드로 신규 질문 등록이 중단되었습니다.'
+        });
+      }
       const sheet = ss.getSheetByName(SHEET_QUESTIONS);
       const id = 'Q-' + Utilities.formatDate(new Date(), 'GMT+9', 'yyyyMMdd-HHmmss') + '-' + Math.floor(Math.random() * 1000);
       const studentName = body.student_name || '익명 학생';
@@ -495,6 +501,12 @@ function doPost(e) {
 
     // 13. 포트폴리오 저장
     if (action === 'savePortfolio') {
+      if (!body.is_teacher_action && isStudentReadOnlyEnabled(ss)) {
+        return createResponse({
+          success: false,
+          error: '현재 조회 전용(방학) 모드로 탐구 일지 작성 및 수정이 중단되었습니다.'
+        });
+      }
       const sheet = ss.getSheetByName(SHEET_PORTFOLIOS);
       let headers = sheet.getRange(1, 1, 1, sheet.getLastColumn()).getValues()[0];
       const stepCols = [
@@ -627,11 +639,19 @@ function doPost(e) {
     if (action === 'saveConfig') {
       const sheet = ss.getSheetByName(SHEET_CONFIG);
       if (sheet) {
+        const readOnlyFlag = (body.student_read_only === true || String(body.student_read_only).trim().toLowerCase() === 'true') ? 'true' : 'false';
+        const cleanTheme = String(body.theme_color || 'emerald').replace(/__ro$/, '') || 'emerald';
         sheet.clear();
         sheet.appendRow(['key', 'value']);
         sheet.appendRow(['banner_title', body.banner_title || '']);
         sheet.appendRow(['banner_desc', body.banner_desc || '']);
-        sheet.appendRow(['theme_color', body.theme_color || 'emerald']);
+        sheet.appendRow(['theme_color', cleanTheme]);
+        sheet.appendRow(['student_read_only', readOnlyFlag]);
+        sheet.appendRow(['student_read_only_message', body.student_read_only_message || '']);
+        if (body.score_display_weeks !== undefined) {
+          sheet.appendRow(['score_display_weeks', body.score_display_weeks]);
+        }
+        SpreadsheetApp.flush();
       }
       return createResponse({ success: true, message: '홈 설정 저장 완료' });
     }
@@ -640,6 +660,24 @@ function doPost(e) {
   } catch (error) {
     return createResponse({ success: false, error: error.toString() });
   }
+}
+
+function isStudentReadOnlyEnabled(ss) {
+  const sheet = ss.getSheetByName(SHEET_CONFIG);
+  if (!sheet) return false;
+  const rows = sheet.getDataRange().getValues();
+  let themeFallback = false;
+  for (let i = 1; i < rows.length; i++) {
+    const key = String(rows[i][0]).trim();
+    const val = rows[i][1];
+    if (key === 'student_read_only') {
+      return val === true || String(val).trim().toLowerCase() === 'true';
+    }
+    if (key === 'theme_color' && /__ro$/.test(String(val || ''))) {
+      themeFallback = true;
+    }
+  }
+  return themeFallback;
 }
 
 function createResponse(data) {
